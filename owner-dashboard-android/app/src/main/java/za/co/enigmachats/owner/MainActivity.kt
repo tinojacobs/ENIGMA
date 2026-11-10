@@ -12,6 +12,7 @@ import okhttp3.*
 import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.MediaType.Companion.toMediaType
 import org.json.JSONObject
+import org.json.JSONArray
 import java.io.IOException
 import java.util.concurrent.TimeUnit
 
@@ -99,6 +100,7 @@ class MainActivity : Activity() {
         button("LOOK UP USER") { showUserLookup() }
         button("GRANT MOOLA") { showGrantMoola() }
         button("MODERATOR LOCKDOWN") { showLockdown() }
+        button("CHATROOM WELCOME MESSAGES") { showChatroomWelcomes() }
         button("SIGN OUT") { idToken = null; showLogin() }
         loadSummary { stats.text = it }
     }
@@ -116,6 +118,187 @@ class MainActivity : Activity() {
             status.text = "Could not refresh: $error"
             done("Dashboard data unavailable: $error")
         })
+    }
+
+
+    private fun showChatroomWelcomes() {
+        base("Chatroom Welcome Messages", "Customise the message shown when members enter each room.")
+
+        val roomPicker = Spinner(this)
+        root.addView(roomPicker, LinearLayout.LayoutParams(-1, dp(52)))
+
+        val roomInfo = text(root, "Loading chatrooms…", 13f, muted, false)
+
+        val editor = EditText(this).apply {
+            hint = "Enter this room's welcome message (maximum 500 characters)"
+            setHintTextColor(muted)
+            setTextColor(Color.WHITE)
+            textSize = 15f
+            gravity = Gravity.TOP or Gravity.START
+            inputType = android.text.InputType.TYPE_CLASS_TEXT or
+                android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE or
+                android.text.InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
+            minLines = 4
+            maxLines = 7
+            setPadding(dp(14), dp(12), dp(14), dp(12))
+            setBackgroundColor(panel)
+        }
+        root.addView(editor, LinearLayout.LayoutParams(-1, dp(150)).apply {
+            topMargin = dp(10)
+            bottomMargin = dp(10)
+        })
+
+        text(root, "Leave the message blank only when using RESET TO DEFAULT. The room's themed default is then displayed.", 12f, muted, false)
+
+        val rooms = mutableListOf<JSONObject>()
+        var selectedIndex = -1
+        var loadingSelection = false
+
+        fun displaySelectedRoom() {
+            val index = roomPicker.selectedItemPosition
+            if (index !in rooms.indices) return
+            selectedIndex = index
+            val room = rooms[index]
+            val name = room.optString("name", room.optString("roomId"))
+            val type = room.optString("type", "—")
+            val audience = room.optString("audience", "—")
+            val saved = room.optString("welcomeMessage", "")
+            roomInfo.text = "$name\nCategory: $type • Audience: $audience"
+            loadingSelection = true
+            editor.setText(saved)
+            editor.setSelection(editor.text.length)
+            loadingSelection = false
+        }
+
+        roomPicker.onItemSelectedListener = object : android.widget.AdapterView.OnItemSelectedListener {
+            override fun onNothingSelected(parent: android.widget.AdapterView<*>?) {
+                selectedIndex = -1
+            }
+
+            override fun onItemSelected(
+                parent: android.widget.AdapterView<*>?,
+                view: android.view.View?,
+                position: Int,
+                id: Long
+            ) {
+                displaySelectedRoom()
+            }
+        }
+
+        fun loadRooms() {
+            busy("Loading chatrooms…")
+            call("getOwnerChatroomWelcomeMessages", JSONObject(), { result ->
+                val array = result.optJSONArray("rooms") ?: JSONArray()
+                rooms.clear()
+                for (i in 0 until array.length()) {
+                    val room = array.optJSONObject(i)
+                    if (room != null) rooms.add(room)
+                }
+
+                val labels = rooms.map {
+                    it.optString("name", it.optString("roomId"))
+                }
+                val adapter = android.widget.ArrayAdapter(
+                    this,
+                    android.R.layout.simple_spinner_item,
+                    labels
+                ).apply {
+                    setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item)
+                }
+                roomPicker.adapter = adapter
+
+                if (rooms.isEmpty()) {
+                    roomInfo.text = "No chatrooms were returned."
+                    status.text = "No chatrooms available"
+                } else {
+                    roomPicker.setSelection(0)
+                    displaySelectedRoom()
+                    status.text = "${rooms.size} chatrooms loaded"
+                }
+            }, { error ->
+                roomInfo.text = "Could not load chatrooms."
+                message("Room list failed: $error")
+            })
+        }
+
+        button("SAVE WELCOME MESSAGE") {
+            val index = selectedIndex
+            if (index !in rooms.indices) {
+                message("Select a chatroom first.")
+                return@button
+            }
+            val value = editor.text.toString().trim()
+            if (value.isBlank()) {
+                message("Enter a message, or use RESET TO DEFAULT.")
+                return@button
+            }
+            if (value.length > 500) {
+                message("The welcome message must be 500 characters or fewer.")
+                return@button
+            }
+
+            val room = rooms[index]
+            val roomId = room.optString("roomId")
+            val roomName = room.optString("name", roomId)
+
+            android.app.AlertDialog.Builder(this)
+                .setTitle("Save room welcome")
+                .setMessage("Save this welcome message for $roomName?")
+                .setNegativeButton("CANCEL", null)
+                .setPositiveButton("SAVE") { _, _ ->
+                    busy("Saving room welcome…")
+                    call(
+                        "setOwnerChatroomWelcomeMessage",
+                        JSONObject()
+                            .put("roomId", roomId)
+                            .put("welcomeMessage", value),
+                        {
+                            room.put("welcomeMessage", value)
+                            roomInfo.text = "$roomName\nCustom welcome saved."
+                            message("Welcome message saved for $roomName.")
+                        },
+                        { error -> message("Save failed: $error") }
+                    )
+                }.show()
+        }
+
+        button("RESET TO THEMED DEFAULT") {
+            val index = selectedIndex
+            if (index !in rooms.indices) {
+                message("Select a chatroom first.")
+                return@button
+            }
+
+            val room = rooms[index]
+            val roomId = room.optString("roomId")
+            val roomName = room.optString("name", roomId)
+
+            android.app.AlertDialog.Builder(this)
+                .setTitle("Reset room welcome")
+                .setMessage("Remove the custom welcome for $roomName and restore its themed default?")
+                .setNegativeButton("CANCEL", null)
+                .setPositiveButton("RESET") { _, _ ->
+                    busy("Restoring themed default…")
+                    call(
+                        "setOwnerChatroomWelcomeMessage",
+                        JSONObject()
+                            .put("roomId", roomId)
+                            .put("welcomeMessage", ""),
+                        {
+                            room.put("welcomeMessage", "")
+                            editor.setText("")
+                            roomInfo.text = "$roomName\nUsing themed default welcome."
+                            message("Themed default restored for $roomName.")
+                        },
+                        { error -> message("Reset failed: $error") }
+                    )
+                }.show()
+        }
+
+        button("REFRESH CHATROOM LIST") { loadRooms() }
+        button("BACK TO DASHBOARD") { showDashboard() }
+
+        loadRooms()
     }
 
     private fun showUserLookup() {
