@@ -21,7 +21,7 @@ class MainActivity : Activity() {
     private val bg = Color.rgb(10, 10, 13)
     private val panel = Color.rgb(25, 24, 27)
     private val muted = Color.rgb(180, 174, 160)
-    private val apiKey = "AIzaSyAfBOVVTaZuWdlwG-Yd6vI5hOpQzmhzXJk"
+    private val apiKey = "AIzaSyAfBOVVTaZuWdlwG-Yd6vI5hOpQzmhzjXk"
     private val projectId = "enigma-42e91"
     private val functionsBase = "https://us-central1-enigma-42e91.cloudfunctions.net/"
     private val http = OkHttpClient.Builder().callTimeout(30, TimeUnit.SECONDS).build()
